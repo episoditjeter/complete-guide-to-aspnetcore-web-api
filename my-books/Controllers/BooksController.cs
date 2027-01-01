@@ -37,6 +37,19 @@ namespace my_books.Controllers
             return Ok(book);
         }
 
+        [Authorize]
+        [HttpGet("get-recommendations")]
+        public IActionResult GetRecommendations(int count = 5)
+        {
+            if (count < 1 || count > 20)
+            {
+                return BadRequest("count must be between 1 and 20");
+            }
+
+            var recommendations = _booksService.GetRecommendations(count);
+            return Ok(recommendations);
+        }
+
         [HttpPost("add-book-with-authors")]
         public IActionResult AddBook([FromBody]BookVM book)
         {
