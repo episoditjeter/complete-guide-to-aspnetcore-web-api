@@ -1,4 +1,5 @@
-﻿using my_books.Data.Models;
+﻿using Microsoft.EntityFrameworkCore;
+using my_books.Data.Models;
 using my_books.Data.ViewModels;
 using System;
 using System.Collections.Generic;
@@ -91,6 +92,71 @@ namespace my_books.Data.Services
                 _context.Books.Remove(_book);
                 _context.SaveChanges();
             }
+        }
+
+        public List<BookRecommendationVM> GetRecommendations(int count)
+        {
+            var allBooks = _context.Books
+                .Include(b => b.Book_Authors).ThenInclude(ba => ba.Author)
+                .ToList();
+
+            // 1. Books you liked = books you read and rated 4 or 5
+            var likedBooks = allBooks.Where(b => b.IsRead && b.Rate >= 4).ToList();
+
+            // 2. What you liked about them: the authors and the genres
+            var favoriteAuthors = likedBooks
+                .SelectMany(b => b.Book_Authors.Select(ba => ba.Author.FullName))
+                .Distinct()
+                .ToList();
+            var favoriteGenres = likedBooks
+                .Where(b => !string.IsNullOrEmpty(b.Genre))
+                .Select(b => b.Genre.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // 3. Look at every unread book and check if it matches
+            var matches = new List<(BookRecommendationVM Recommendation, int Points, DateTime DateAdded)>();
+            foreach (var book in allBooks.Where(b => !b.IsRead))
+            {
+                var authorNames = book.Book_Authors.Select(ba => ba.Author.FullName).ToList();
+                var favoriteAuthor = authorNames.FirstOrDefault(name => favoriteAuthors.Contains(name));
+                var isFavoriteGenre = !string.IsNullOrEmpty(book.Genre)
+                    && favoriteGenres.Contains(book.Genre.Trim(), StringComparer.OrdinalIgnoreCase);
+
+                if (favoriteAuthor == null && !isFavoriteGenre)
+                {
+                    continue; // nothing in common with what you liked
+                }
+
+                string reason;
+                if (favoriteAuthor != null && isFavoriteGenre)
+                    reason = $"You liked other books by {favoriteAuthor} and you like {book.Genre.Trim()} books";
+                else if (favoriteAuthor != null)
+                    reason = $"You liked other books by {favoriteAuthor}";
+                else
+                    reason = $"You like {book.Genre.Trim()} books";
+
+                // Same author counts more than same genre
+                int points = (favoriteAuthor != null ? 2 : 0) + (isFavoriteGenre ? 1 : 0);
+
+                var recommendation = new BookRecommendationVM()
+                {
+                    BookId = book.Id,
+                    Title = book.Title,
+                    Genre = book.Genre,
+                    AuthorNames = authorNames,
+                    Reason = reason
+                };
+                matches.Add((recommendation, points, book.DateAdded));
+            }
+
+            // 4. Best matches first, newest books first when it is a tie
+            return matches
+                .OrderByDescending(m => m.Points)
+                .ThenByDescending(m => m.DateAdded)
+                .Take(count)
+                .Select(m => m.Recommendation)
+                .ToList();
         }
     }
 }
